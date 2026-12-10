@@ -5,6 +5,12 @@
   Lists every git project under your Projects folder (grouped by sub-folder),
   lets you tick / untick them, and pulls the ticked ones in parallel.
 
+  Which folder: the nearest folder named "Projects" above this script, so the
+  script can sit in any sub-folder of it (e.g. Projects\myprojects\_pull-all).
+  Projects are found up to 4 folders down (Projects\<group>\<sub>\<repo>);
+  a folder that is itself a git project is not searched further. -Root and
+  -MaxDepth override both.
+
     green  = pulled OK (updated, or already up to date)
     amber  = needs attention - nothing was changed (local changes in the way,
              branch diverged, no upstream branch, detached HEAD, ...)
@@ -20,11 +26,21 @@
   git's output; right-click for folder / terminal / copy path. F5 rescans.
 #>
 param(
-    [string]$Root = (Split-Path -Parent $PSScriptRoot),
-    [int]$MaxDepth = 3,
+    [string]$Root = '',
+    [int]$MaxDepth = 4,
     [int]$Parallel = 4,
     [int]$TimeoutSec = 120
 )
+
+# The window's helper types compile only on .NET Framework, so under PowerShell 7 (pwsh) the script
+# starts itself again in Windows PowerShell 5.1, as the shortcut does, and returns at once.
+if ($PSVersionTable.PSEdition -eq 'Core') {
+    $argLine = "-NoProfile -ExecutionPolicy Bypass -STA -File `"$PSCommandPath`""
+    foreach ($k in $PSBoundParameters.Keys) { $argLine += " -$k `"$($PSBoundParameters[$k])`"" }
+    # conhost --headless gives it no console window; a hidden start (-WindowStyle Hidden) would hide the form too
+    Start-Process -FilePath "$env:SystemRoot\System32\conhost.exe" -ArgumentList "--headless powershell.exe $argLine"
+    return
+}
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
@@ -93,6 +109,16 @@ $Dot = [string][char]0x25CF
 $Sep = ' ' + [char]0x00B7 + ' '
 $Ell = [string][char]0x2026
 
+# The folder to scan: the nearest ancestor named "Projects", else the folder above this script's.
+function Resolve-Root([string]$Start) {
+    $d = [System.IO.DirectoryInfo]::new($Start)
+    while ($d) {
+        if ($d.Name -eq 'Projects') { return $d.FullName }
+        $d = $d.Parent
+    }
+    Split-Path -Parent $Start
+}
+if (-not $Root) { $Root = Resolve-Root $PSScriptRoot }
 $Root = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
 $SettingsPath = Join-Path $PSScriptRoot 'settings.json'
 $GitExe = (Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
